@@ -176,9 +176,11 @@ void MpvPlayer::processEvents()
         }
         case MPV_EVENT_FILE_LOADED:
         case MPV_EVENT_PLAYBACK_RESTART:
+            if (!m_active) { m_active = true; emit activeChanged(); }
             setLoading(false);
             break;
         case MPV_EVENT_END_FILE: {
+            if (m_active) { m_active = false; emit activeChanged(); }
             auto *ef = static_cast<mpv_event_end_file *>(ev->data);
             if (ef->reason == MPV_END_FILE_REASON_EOF) {
                 setLoading(false);

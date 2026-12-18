@@ -23,6 +23,7 @@ public:
     explicit MpvPlayer(QObject *parent = nullptr);
     ~MpvPlayer() override;
 
+    bool active() const { return m_active; }
     bool paused() const { return m_paused; }
     double position() const { return m_position; }
     double duration() const { return m_duration; }
@@ -39,6 +40,7 @@ public:
     void setMuted(bool muted);
 
 signals:
+    void activeChanged();
     void mutedChanged();
     void pausedChanged();
     void positionChanged();
@@ -56,6 +58,7 @@ private:
     static void wakeup(void *ctx);
 
     mpv_handle *m_mpv = nullptr;
+    bool m_active = false;
     bool m_paused = false;
     double m_position = 0;
     double m_duration = 0;

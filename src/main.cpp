@@ -1,3 +1,5 @@
+#include "desktop/MusicFeed.h"
+#include <memory>
 #include <QGuiApplication>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -100,6 +102,9 @@ int main(int argc, char *argv[])
                      [] { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
 
     engine.loadFromModule("Musictrol", "App");
+    std::unique_ptr<MusicFeed> feed;
+    if (!snapshotMode && server.isListening() && !engine.rootObjects().isEmpty())
+        feed = std::make_unique<MusicFeed>(controller, engine.rootObjects().first());
 
     return app.exec();
 }

@@ -16,6 +16,8 @@ qt_standard_project_setup(REQUIRES 6.9)
 
 qt_add_executable(musictrol
     src/main.cpp
+    src/desktop/MusicFeed.cpp
+    src/desktop/MusicFeed.h
     src/core/Track.h
     src/core/TrackListModel.h
     src/core/TrackListModel.cpp
