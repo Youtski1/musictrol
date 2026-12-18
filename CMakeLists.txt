@@ -39,6 +39,8 @@ qt_add_executable(musictrol
     src/core/AudioSpectrum.cpp
     src/core/SpectrumRing.h
     src/core/SpectrumRing.cpp
+    src/player/BassMeter.h
+    src/player/BassMeter.cpp
     src/player/MpvPlayer.h
     src/player/MpvPlayer.cpp
     src/youtube/YouTubeSearch.h

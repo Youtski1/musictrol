@@ -4,6 +4,7 @@
 #include <QtQmlIntegration>
 
 struct mpv_handle;
+class BassMeter;
 
 // Тонкая обёртка над libmpv: только звук, YouTube через встроенный ytdl-хук (yt-dlp).
 // Все вызовы асинхронные, события mpv приходят в главный поток через очередь Qt.
@@ -40,6 +41,7 @@ public:
     void setMuted(bool muted);
 
 signals:
+    void audioSample(double bass, bool beat);
     void activeChanged();
     void mutedChanged();
     void pausedChanged();
@@ -57,6 +59,7 @@ private:
 
     static void wakeup(void *ctx);
 
+    BassMeter *m_meter = nullptr;
     mpv_handle *m_mpv = nullptr;
     bool m_active = false;
     bool m_paused = false;

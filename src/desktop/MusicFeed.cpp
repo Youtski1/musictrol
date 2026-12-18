@@ -48,6 +48,14 @@ MusicFeed::MusicFeed(MusicController &controller, QObject *root) : music(control
                         &MpvPlayer::volumeChanged, &MpvPlayer::durationChanged,
                         &MpvPlayer::mutedChanged, &MpvPlayer::activeChanged})
         connect(p, signal, this, &MusicFeed::schedule);
+    connect(p, &MpvPlayer::audioSample, this, [this,p](double bass, bool beat) {
+        if (clients.isEmpty() || p->loading() || p->paused()) return;
+        const QJsonObject event{{"v",1},{"sequence",sequence},
+            {"audio",QJsonObject{{"bass",bass},{"beat",beat}}}};
+        const auto line = QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n';
+        for (auto *s : QList(clients))
+            if (s->bytesToWrite() < 4096) s->write(line);
+    });
     connect(p, &MpvPlayer::positionChanged, this, [this,p] {
         if (!clients.isEmpty() && int(p->position()) != lastSecond) schedule();
     });

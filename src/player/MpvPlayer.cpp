@@ -1,3 +1,4 @@
+#include "BassMeter.h"
 #include "player/MpvPlayer.h"
 
 #include <QDebug>
@@ -52,6 +53,8 @@ MpvPlayer::MpvPlayer(QObject *parent)
     mpv_observe_property(m_mpv, VolumeId, "volume", MPV_FORMAT_DOUBLE);
     mpv_observe_property(m_mpv, MuteId, "mute", MPV_FORMAT_FLAG);
 
+    m_meter = new BassMeter(m_mpv, this);
+    connect(m_meter, &BassMeter::sample, this, &MpvPlayer::audioSample);
     mpv_request_log_messages(m_mpv, "warn");
     mpv_set_wakeup_callback(m_mpv, &MpvPlayer::wakeup, this);
 
@@ -174,6 +177,10 @@ void MpvPlayer::processEvents()
             handlePropertyChange(prop->name, prop->format, prop->data);
             break;
         }
+        case MPV_EVENT_START_FILE:
+        case MPV_EVENT_SEEK:
+            m_meter->reset();
+            break;
         case MPV_EVENT_FILE_LOADED:
         case MPV_EVENT_PLAYBACK_RESTART:
             if (!m_active) { m_active = true; emit activeChanged(); }
@@ -214,6 +221,7 @@ void MpvPlayer::handlePropertyChange(const char *name, int format, void *data)
         }
     } else if (std::strcmp(name, "time-pos") == 0) {
         const double v = format == MPV_FORMAT_DOUBLE ? *static_cast<double *>(data) : 0.0;
+        if (m_active && !m_paused && format == MPV_FORMAT_DOUBLE) m_meter->advance(v);
         if (std::abs(v - m_position) >= kPositionStep || v == 0.0) {
             m_position = v;
             emit positionChanged();
