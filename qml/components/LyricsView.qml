@@ -17,6 +17,14 @@ Item {
     property int frozenLine: -1
     readonly property int current: active ? (Lyrics.synced ? Lyrics.lineAt(Music.player.position) : -1) : frozenLine
     onCurrentChanged: if (active) frozenLine = current
+    // Новый текст (другой трек): «замороженная» строка от прошлой песни не годится.
+    Connections {
+        target: Lyrics
+        function onChanged() {
+            view.frozenLine = -1
+            list.positionViewAtBeginning()
+        }
+    }
     // С запасом: текущая строка может занять два ряда.
     implicitHeight: Lyrics.status === "found" ? (Lyrics.synced ? (visibleLines + 1) * (fontSize + 16) : 110) : 30
 
@@ -46,8 +54,10 @@ Item {
         highlightMoveDuration: 650
         highlightMoveVelocity: -1
 
-        // Мягкое исчезание строк к краям.
-        layer.enabled: Lyrics.synced
+        // Мягкое исчезание строк к краям. Слой включён всегда: если включать его
+        // только для текста с таймингами, при смене трека он на миг выключается
+        // и потом показывает старую картинку (строки прошлой песни, со сдвигом).
+        layer.enabled: true
         layer.effect: MultiEffect {
             maskEnabled: true
             maskSource: fadeMask
@@ -61,7 +71,9 @@ Item {
             // Чем дальше от текущей строки, тем прозрачнее — без скачков шрифта.
             readonly property int distance: Lyrics.synced ? Math.abs(index - view.current) : 0
             // Полная ширина с небольшими полями; строка не увеличивается — за рамку не вылезет.
-            width: ListView.view.width - 12
+            // По id списка, а не ListView.view: при смене трека строки пересоздаются,
+            // ListView.view на миг пустой — и ширина «залипала» неправильной.
+            width: list.width - 12
             x: 6
             height: Math.max(view.fontSize + 12, implicitHeight + 6)
             horizontalAlignment: Text.AlignHCenter

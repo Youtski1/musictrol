@@ -142,6 +142,7 @@ GlobalHotkeys::GlobalHotkeys(QObject *parent)
         {QStringLiteral("volUp"), tr("Громче"), {}},
         {QStringLiteral("volDown"), tr("Тише"), {}},
         {QStringLiteral("wave"), tr("Капсула: перемотка сверху"), {}},
+        {QStringLiteral("voice"), tr("Slowed-голос в микрофон"), QStringLiteral("Meta+V")},
     };
     load();
     qApp->installNativeEventFilter(this);

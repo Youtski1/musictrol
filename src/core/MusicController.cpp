@@ -1,6 +1,13 @@
 #include "core/MusicController.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QJSEngine>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -149,10 +156,28 @@ void MusicController::previous()
     playQueueIndex(m_currentIndex - 1);
 }
 
+void MusicController::restoreTrack(const Track &track)
+{
+    if (!track.isValid())
+        return;
+    m_queue->setTracks({track});
+    m_currentIndex = 0;
+    m_current = track;
+    m_notLoaded = true;
+    m_player->setPaused(true);
+    emit currentChanged();
+    fetchAccent(track);
+}
+
 void MusicController::togglePause()
 {
-    if (hasTrack())
-        m_player->togglePause();
+    if (!hasTrack())
+        return;
+    if (m_notLoaded) {
+        playTrack(m_current);
+        return;
+    }
+    m_player->togglePause();
 }
 
 void MusicController::clearError()
@@ -182,6 +207,7 @@ void MusicController::setError(const QString &text)
 void MusicController::playTrack(const Track &track)
 {
     m_current = track;
+    m_notLoaded = false;
     clearError();
     // Уже скачан — играем с диска (быстрее и без интернета).
     QString source = track.url;
@@ -193,29 +219,75 @@ void MusicController::playTrack(const Track &track)
     m_player->load(source);
     emit currentChanged();
     emit trackStarted(track);
-    fetchAccent(track.thumbnail);
+    fetchAccent(track);
 }
 
-void MusicController::fetchAccent(const QString &thumbnailUrl)
+void MusicController::fetchAccent(const Track &track)
 {
     if (m_coverReply) {
         m_coverReply->abort();
         m_coverReply = nullptr;
     }
-    if (thumbnailUrl.isEmpty())
+    loadAccentCache();
+    if (const auto it = m_accentCache.constFind(track.videoId); it != m_accentCache.cend()) {
+        setAccent(*it); // уже считали раньше — без скачивания обложки
+        return;
+    }
+    if (track.thumbnail.isEmpty())
         return;
 
-    QNetworkReply *reply = m_net->get(QNetworkRequest(QUrl(thumbnailUrl)));
+    const QString videoId = track.videoId;
+    QNetworkReply *reply = m_net->get(QNetworkRequest(QUrl(track.thumbnail)));
     m_coverReply = reply;
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, videoId] {
         reply->deleteLater();
         if (reply != m_coverReply || reply->error() != QNetworkReply::NoError)
             return;
         m_coverReply = nullptr;
         QImage img;
-        if (img.loadFromData(reply->readAll()))
-            setAccent(vibrantColor(img));
+        if (!img.loadFromData(reply->readAll()))
+            return;
+        const QColor c = vibrantColor(img);
+        setAccent(c);
+        if (!videoId.isEmpty()) {
+            m_accentCache.insert(videoId, c);
+            saveAccentCache();
+        }
     });
+}
+
+static QString accentCachePath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/accents.json");
+}
+
+void MusicController::loadAccentCache()
+{
+    if (m_accentCacheLoaded)
+        return;
+    m_accentCacheLoaded = true;
+    QFile f(accentCachePath());
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        const QColor c = QColor::fromString(it.value().toString());
+        if (c.isValid())
+            m_accentCache.insert(it.key(), c);
+    }
+}
+
+void MusicController::saveAccentCache() const
+{
+    QJsonObject o;
+    for (auto it = m_accentCache.cbegin(); it != m_accentCache.cend(); ++it)
+        o.insert(it.key(), it.value().name());
+    QDir().mkpath(QFileInfo(accentCachePath()).path());
+    QSaveFile f(accentCachePath());
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+        f.commit();
+    }
 }
 
 void MusicController::setAccent(const QColor &color)

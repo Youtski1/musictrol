@@ -58,7 +58,10 @@ QtObject {
         onTogglePanel: app.panel.toggle(screen)
     }
 
+    property KaraokeOrbit karaoke: KaraokeOrbit {}
+
     property MainWidget mainWidget: MainWidget {
+        onKaraokeRequested: app.karaoke.toggle(app.mainWidget.screen)
         onSearchRequested: app.panel.open(app.mini.screen)
         lyricsEnabled: app.lyricsPrefs.onWidget
         onDownloadsRequested: {
@@ -95,6 +98,7 @@ QtObject {
                 break
             case "volDown": Music.player.volume = Math.max(0, Music.player.volume - 5); break
             case "wave": app.mini.setWaveMode(!app.mini.waveMode); break
+            case "voice": Voice.toggle(); break
             }
         }
     }
@@ -103,6 +107,37 @@ QtObject {
     property Connections activation: Connections {
         target: AppSettings
         function onActivateRequested() { app.panel.open(app.mini.screen) }
+    }
+
+    // Режим разработчика: --voice-test — slowed-голос на 8 секунд, потом выход.
+    property Timer voiceTestTimer: Timer {
+        running: Qt.application.arguments.indexOf("--voice-test") > 0
+        interval: 8000
+        onRunningChanged: if (running) Voice.enabled = true
+        onTriggered: { Voice.enabled = false; Qt.quit() }
+    }
+
+    // Режим разработчика: --karaoke-snapshot <папка> — последний трек без звука,
+    // караоке и два снимка (в начале и в середине песни).
+    readonly property int karaokeSnapArg: Qt.application.arguments.indexOf("--karaoke-snapshot")
+    property Timer karaokeSnapTimer: Timer {
+        running: app.karaokeSnapArg > 0
+        interval: 1500
+        repeat: true
+        property int step: 0
+        onTriggered: {
+            const dir = Qt.application.arguments[app.karaokeSnapArg + 1]
+            const save = (name) => app.karaoke.contentItem.grabToImage(r => r.saveToFile(dir + "/" + name + ".png"))
+            const steps = [
+                () => { Music.player.muted = true; Music.playFrom(Library.history, 0); app.karaoke.open(app.mini.screen); interval = 7000 },
+                () => { Music.player.seek(Music.player.duration * 0.6); interval = 3000 },
+                () => { save("karaoke-1"); Music.playFrom(Library.history, 1); interval = 8000 },
+                () => { save("karaoke-2"); interval = 3000 },
+                () => { save("karaoke-3"); interval = 800 },
+                () => { Qt.quit() }
+            ]
+            steps[step++]()
+        }
     }
 
     // Режим разработчика: --snapshot <папка> — снимки виджетов по шагам.

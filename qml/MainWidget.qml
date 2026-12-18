@@ -480,6 +480,57 @@ Window {
                     }
                 }
 
+                // Slowed-голос в микрофон (для голосового чата в играх).
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: "Slowed-голос в микрофон"; color: Theme.fg; font.pixelSize: 14; Layout.fillWidth: true }
+                        Toggle {
+                            checked: Voice.enabled
+                            accent: win.accent
+                            onToggled: Voice.enabled = checked
+                        }
+                    }
+                    Label {
+                        visible: Voice.errorText.length > 0
+                        text: Voice.errorText
+                        color: Theme.brand
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label { text: "Ниже"; color: Theme.dim; font.pixelSize: 12; Layout.preferredWidth: 40 }
+                        GlassSlider {
+                            Layout.fillWidth: true
+                            from: 0; to: 12
+                            value: -Voice.semitones
+                            smoothing: 0
+                            accent: win.accent
+                            onMoved: (v) => Voice.semitones = -Math.round(v)
+                        }
+                        Label { text: Math.round(-Voice.semitones) + " пт"; color: Theme.faint; font.pixelSize: 12; Layout.preferredWidth: 36 }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label { text: "Эхо"; color: Theme.dim; font.pixelSize: 12; Layout.preferredWidth: 40 }
+                        GlassSlider {
+                            Layout.fillWidth: true
+                            from: 0; to: 1
+                            value: Voice.reverb
+                            smoothing: 0
+                            accent: win.accent
+                            onMoved: (v) => Voice.reverb = v
+                        }
+                        Label { text: Math.round(Voice.reverb * 100) + "%"; color: Theme.faint; font.pixelSize: 12; Layout.preferredWidth: 36 }
+                    }
+                }
+
                 AbstractButton {
                     id: hotkeysEntry
                     Layout.fillWidth: true

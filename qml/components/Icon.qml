@@ -16,6 +16,7 @@ Item {
 
     readonly property var paths: ({
         "prev":     "M19 5L9 12L19 19Z M5 5V19",
+        "mic":      "M12 3A3 3 0 0 1 15 6V12A3 3 0 0 1 9 12V6A3 3 0 0 1 12 3Z M5.5 11A6.5 6.5 0 0 0 18.5 11 M12 17.5V21",
         "next":     "M5 5L15 12L5 19Z M19 5V19",
         "play":     "M8 5V19L19 12Z",
         "pause":    "M9 5V19 M15 5V19",

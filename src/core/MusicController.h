@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QtQmlIntegration>
@@ -61,6 +62,10 @@ public:
     QString currentVideoId() const { return m_current.videoId; }
     QColor accentColor() const { return m_accent; }
 
+    // При запуске: показать последний трек на паузе, ничего не загружая.
+    // Загрузится только по Play — чтобы старт не дёргал сеть и yt-dlp.
+    void restoreTrack(const Track &track);
+
     Q_INVOKABLE void search(const QString &query);
     // Играть трек из любого списка (поиск, избранное, плейлист…): очередь = этот список.
     Q_INVOKABLE void playFrom(TrackListModel *model, int index);
@@ -83,7 +88,10 @@ signals:
 private:
     void setError(const QString &text);
     void playTrack(const Track &track);
-    void fetchAccent(const QString &thumbnailUrl);
+    // Цвет подсветки: из кэша (мгновенно) или по обложке (один раз на трек).
+    void fetchAccent(const Track &track);
+    void loadAccentCache();
+    void saveAccentCache() const;
     void setAccent(const QColor &color);
 
     MpvPlayer *m_player = nullptr;
@@ -96,8 +104,11 @@ private:
 
     Track m_current;
     int m_currentIndex = -1;
+    bool m_notLoaded = false; // восстановлен при запуске, в mpv ещё не загружен
     QString m_errorText;
     QColor m_accent = QColor(0xff, 0x2a, 0x36);
+    QHash<QString, QColor> m_accentCache; // videoId → цвет; хранится в ~/.cache
+    bool m_accentCacheLoaded = false;
 
     static MusicController *s_instance;
 };

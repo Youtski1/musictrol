@@ -433,6 +433,40 @@ Window {
         }
     }
 
+    // ── Индикатор slowed-голоса: виден, пока голос идёт в микрофон (и в игре тоже,
+    // чтобы не забыть выключить). Клики проходят насквозь — он вне области ввода.
+    Rectangle {
+        id: voiceBadge
+        readonly property bool capShown: cap.visible
+        x: capShown ? Math.min(cap.x + cap.width + 8, mini.width - width - 4) : mini.cornerMargin
+        y: capShown ? cap.y + (cap.height - height) / 2 : mini.cornerMargin
+        width: voiceRow.implicitWidth + 18
+        height: 28
+        radius: 14
+        color: Qt.rgba(0.05, 0.04, 0.08, 0.72)
+        border.color: Qt.alpha(mini.accent, 0.7)
+        opacity: Voice.enabled ? 0.9 : 0
+        visible: opacity > 0.01
+        Behavior on opacity { NumberAnimation { duration: 250 } }
+        Row {
+            id: voiceRow
+            anchors.centerIn: parent
+            spacing: 6
+            Icon {
+                anchors.verticalCenter: parent.verticalCenter
+                name: "mic"; size: 15; strokeWidth: 2
+                color: Qt.lighter(mini.accent, 1.4)
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "slowed"
+                color: Theme.fg
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+            }
+        }
+    }
+
     // ── Капсула ──────────────────────────────────────────────────────────
     GlassPane {
         id: cap
@@ -447,6 +481,10 @@ Window {
         // В покое капсула слегка прозрачная — вписывается в любое окно под ней.
         opacity: (mini.hidden || mini.cornerHidden) ? 0 : mini.interactive ? 1 : (mini.hoverHold || mini.panelOpen || waveArea.dragging) ? 1 : (mini.waveMode ? 0.82 : 0.7)
         Behavior on opacity { NumberAnimation { duration: 300 } }
+        // Спрятанная капсула — невидимая целиком: волна, время и таймеры внутри
+        // останавливаются и не перерисовывают прозрачное окно (раньше в игре
+        // с режимом «прятать» волна крутилась 30 раз в секунду впустую).
+        visible: opacity > 0.01
 
         readonly property real fullWidth: cover.width + cornerRow.implicitWidth + 22
 

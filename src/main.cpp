@@ -7,10 +7,13 @@
 #include <clocale>
 
 #include "core/AppSettings.h"
+#include "core/AudioSpectrum.h"
 #include "core/Downloads.h"
 #include "core/Library.h"
 #include "core/Lyrics.h"
 #include "core/MusicController.h"
+#include "core/NetworkCache.h"
+#include "core/VoiceChanger.h"
 #include "desktop/GlobalHotkeys.h"
 
 namespace {
@@ -43,7 +46,9 @@ int main(int argc, char *argv[])
     // Прозрачные окна-виджеты.
     QQuickWindow::setDefaultAlphaBuffer(true);
 
-    const bool snapshotMode = app.arguments().contains(QStringLiteral("--snapshot"));
+    const bool snapshotMode = app.arguments().contains(QStringLiteral("--snapshot"))
+                              || app.arguments().contains(QStringLiteral("--karaoke-snapshot"))
+                              || app.arguments().contains(QStringLiteral("--voice-test"));
     if (!snapshotMode && notifyRunningInstance())
         return 0;
 
@@ -62,11 +67,17 @@ int main(int argc, char *argv[])
     MusicController controller(nullptr);
     MusicController::setInstance(&controller);
     QObject::connect(&controller, &MusicController::trackStarted, &library, &Library::addToHistory);
+    if (library.history()->count() > 0)
+        controller.restoreTrack(library.history()->at(0));
     Lyrics lyrics(nullptr);
     Lyrics::setInstance(&lyrics);
     QObject::connect(&controller, &MusicController::trackStarted, &lyrics, [&lyrics, &downloads](const Track &t) {
         lyrics.loadFor(t.videoId, t.title, t.artist, t.duration, downloads.localPath(t.videoId));
     });
+    AudioSpectrum spectrum(nullptr);
+    AudioSpectrum::setInstance(&spectrum);
+    VoiceChanger voice(nullptr); // при выходе выключается сам и возвращает микрофон
+    VoiceChanger::setInstance(&voice);
     GlobalHotkeys hotkeys(nullptr);
     GlobalHotkeys::setInstance(&hotkeys);
 
@@ -82,7 +93,9 @@ int main(int argc, char *argv[])
         });
     }
 
+    CachingNetworkFactory networkFactory; // обложки — с дисковым кэшем; живёт дольше движка
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&networkFactory);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      [] { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
 

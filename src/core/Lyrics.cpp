@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,6 +18,10 @@
 #include <cmath>
 
 Lyrics *Lyrics::s_instance = nullptr;
+
+// Метка в .lrc замедленных/ускоренных треков: тайминги растянуты текущим алгоритмом
+// (длина оригинала — по большинству загрузок на lrclib). Без неё файл считается устаревшим.
+static const QString kSpeedMark = QStringLiteral("[re:musictrol speed v2]");
 
 namespace {
 QString cleanup(QString s)
@@ -33,19 +38,22 @@ QString cleanup(QString s)
 }
 } // namespace
 
-// Умножить все метки [мм:сс.сс] на factor (для замедленных/ускоренных версий).
+// Умножить все метки [мм:сс.сс] и <мм:сс.сс> на factor (для замедленных/ускоренных версий).
 static QString scaleLrc(const QString &lrc, double factor)
 {
-    static const QRegularExpression tag(QStringLiteral(R"(\[(\d+):(\d+(?:\.\d+)?)\])"));
+    // И строчные [мм:сс], и пословные <мм:сс> метки.
+    static const QRegularExpression tag(QStringLiteral(R"(([\[<])(\d+):(\d+(?:\.\d+)?)([\]>]))"));
     QString out;
     qsizetype last = 0;
     auto it = tag.globalMatch(lrc);
     while (it.hasNext()) {
         const auto m = it.next();
         out += lrc.mid(last, m.capturedStart() - last);
-        const double t = (m.captured(1).toDouble() * 60 + m.captured(2).toDouble()) * factor;
+        const double t = (m.captured(2).toDouble() * 60 + m.captured(3).toDouble()) * factor;
         const int mm = int(t / 60);
-        out += QStringLiteral("[%1:%2]").arg(mm, 2, 10, QLatin1Char('0')).arg(t - mm * 60, 5, 'f', 2, QLatin1Char('0'));
+        out += m.captured(1)
+               + QStringLiteral("%1:%2").arg(mm, 2, 10, QLatin1Char('0')).arg(t - mm * 60, 5, 'f', 2, QLatin1Char('0'))
+               + m.captured(4);
         last = m.capturedEnd();
     }
     out += lrc.mid(last);
@@ -110,6 +118,11 @@ void Lyrics::loadFor(const QString &videoId, const QString &rawTitle, const QStr
         return;
     }
 
+    // Замедленные/ускоренные версии: текст оригинала, тайминги растягиваем под длину.
+    static const QRegularExpression speedRe(
+        QStringLiteral(R"(slowed|sped\s*up|speed\s*up|nightcore|daycore|замедл|ускор)"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+    const bool altered = rawTitle.contains(speedRe);
     // 1) .lrc рядом со скачанным файлом, 2) кэш, 3) сеть.
     const QStringList candidates = {
         localFile.isEmpty() ? QString() : QFileInfo(localFile).path() + QLatin1Char('/') + QFileInfo(localFile).completeBaseName() + QStringLiteral(".lrc"),
@@ -119,7 +132,11 @@ void Lyrics::loadFor(const QString &videoId, const QString &rawTitle, const QStr
         QFile f(path);
         if (!path.isEmpty() && f.open(QIODevice::ReadOnly)) {
             const QString text = QString::fromUtf8(f.readAll());
-            if (text.trimmed() == QLatin1String("#notfound")) {
+            // Текст изменённой скорости, сохранённый старым алгоритмом растяжения, —
+            // не верим ему (и «не найдено» тоже) и ищем заново.
+            if (altered && !text.contains(kSpeedMark))
+                continue;
+            if (text.startsWith(QLatin1String("#notfound"))) {
                 setStatus(QStringLiteral("notfound"));
                 return;
             }
@@ -131,11 +148,11 @@ void Lyrics::loadFor(const QString &videoId, const QString &rawTitle, const QStr
     setStatus(QStringLiteral("loading"));
     QString artist, title;
     guessArtistTitle(rawTitle, channel, artist, title);
-    // Замедленные/ускоренные версии: текст оригинала, тайминги растягиваем под длину.
-    static const QRegularExpression speedRe(
-        QStringLiteral(R"(slowed|sped\s*up|speed\s*up|nightcore|daycore|замедл|ускор)"),
+    // Замедленная — тайминги только растягиваем (>1), ускоренная — только сжимаем (<1).
+    static const QRegularExpression slowRe(
+        QStringLiteral(R"(slowed|daycore|замедл)"),
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
-    const bool altered = rawTitle.contains(speedRe);
+    const bool slowed = rawTitle.contains(slowRe);
     qInfo().noquote() << "lyrics: ищу" << artist << "—" << title << (altered ? "(изменённая скорость)" : "");
 
     QUrl url(QStringLiteral("https://lrclib.net/api/search"));
@@ -147,7 +164,7 @@ void Lyrics::loadFor(const QString &videoId, const QString &rawTitle, const QStr
     QNetworkReply *reply = m_net->get(req);
     m_reply = reply;
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, videoId, duration, altered] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, videoId, duration, altered, slowed] {
         reply->deleteLater();
         if (reply != m_reply || videoId != m_videoId)
             return;
@@ -155,6 +172,42 @@ void Lyrics::loadFor(const QString &videoId, const QString &rawTitle, const QStr
 
         const QJsonArray arr = QJsonDocument::fromJson(reply->readAll()).array();
         qInfo().noquote() << "lyrics: ответ" << reply->error() << "вариантов:" << arr.size();
+
+        // Изменённая скорость: на lrclib много загрузок оригинала с одинаковыми таймингами,
+        // но случайной заявленной длиной. Настоящая длина оригинала — та, что встречается
+        // чаще всего (среди подходящих по направлению: замедленная длиннее оригинала).
+        // Загрузки самих slowed/ремиксов/«версий» не берём — их тайминги обычно не подогнаны.
+        static const QRegularExpression variantRe(
+            QStringLiteral(R"(slowed|sped|speed|nightcore|daycore|reverb|remix|версия|version|bass|hz|замедл|ускор|paused)"),
+            QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
+        const auto factorOk = [slowed](double f) {
+            return slowed ? (f >= 1.03 && f <= 1.6) : (f >= 0.6 && f <= 0.97);
+        };
+        double originalDur = 0;
+        if (altered && duration > 0) {
+            QHash<int, int> votes;
+            for (const QJsonValue &v : arr) {
+                const QJsonObject o = v.toObject();
+                const double d = o.value(QLatin1String("duration")).toDouble();
+                if (d <= 0 || o.value(QLatin1String("syncedLyrics")).toString().isEmpty()
+                    || o.value(QLatin1String("trackName")).toString().contains(variantRe)
+                    || !factorOk(duration / d))
+                    continue;
+                ++votes[int(std::lround(d))];
+            }
+            const double typical = slowed ? 1.25 : 0.8; // обычная скорость таких версий
+            int bestVotes = 0;
+            for (auto it = votes.cbegin(); it != votes.cend(); ++it) {
+                const bool closer = originalDur == 0
+                    || std::abs(duration / it.key() - typical) < std::abs(duration / originalDur - typical);
+                if (it.value() > bestVotes || (it.value() == bestVotes && closer)) {
+                    bestVotes = it.value();
+                    originalDur = it.key();
+                }
+            }
+            qInfo().noquote() << "lyrics: длина оригинала" << originalDur << "голосов:" << bestVotes;
+        }
+
         // Лучший вариант: с таймингами и близкий по длительности.
         QJsonObject best;
         double bestScore = -1e9;
@@ -166,12 +219,19 @@ void Lyrics::loadFor(const QString &videoId, const QString &rawTitle, const QStr
                 continue;
             const double d = o.value(QLatin1String("duration")).toDouble();
             double score;
-            if (altered && duration > 0 && d > 0) {
-                // Во сколько раз версия длиннее/короче оригинала; разумно — 0.6…1.6.
-                const double factor = duration / d;
-                if (factor < 0.6 || factor > 1.6)
+            if (altered && originalDur > 0) {
+                // Оригинал с таймингами, длина которого ближе всего к найденной.
+                if (d <= 0 || o.value(QLatin1String("trackName")).toString().contains(variantRe))
                     continue;
-                score = (hasSynced ? 100 : 0) - std::abs(factor - (factor >= 1 ? 1.2 : 0.8)) * 20;
+                const double diff = std::abs(d - originalDur);
+                if (diff > 3)
+                    continue;
+                score = (hasSynced ? 100 : 0) - diff;
+            } else if (altered) {
+                // Длину оригинала не нашли — растянуть не можем: только текст без таймингов.
+                if (!hasPlain)
+                    continue;
+                score = 0;
             } else {
                 const double diff = duration > 0 && d > 0 ? std::abs(d - duration) : 5;
                 if (diff > 25)
@@ -188,16 +248,18 @@ void Lyrics::loadFor(const QString &videoId, const QString &rawTitle, const QStr
             QDir().mkpath(QFileInfo(cachePath(videoId)).path());
             QFile f(cachePath(videoId));
             if (reply->error() == QNetworkReply::NoError && f.open(QIODevice::WriteOnly))
-                f.write("#notfound\n"); // не искать снова при каждом запуске
+                f.write(altered ? (QStringLiteral("#notfound\n") + kSpeedMark + QLatin1Char('\n')).toUtf8()
+                                : QByteArray("#notfound\n")); // не искать снова при каждом запуске
             setStatus(QStringLiteral("notfound"));
             return;
         }
 
         QString synced = best.value(QLatin1String("syncedLyrics")).toString();
-        const double bestDur = best.value(QLatin1String("duration")).toDouble();
-        if (altered && !synced.isEmpty() && duration > 0 && bestDur > 0)
-            synced = scaleLrc(synced, duration / bestDur);
-        const QString text = synced.isEmpty() ? best.value(QLatin1String("plainLyrics")).toString() : synced;
+        if (altered)
+            synced = originalDur > 0 ? scaleLrc(synced, duration / originalDur) : QString();
+        QString text = synced.isEmpty() ? best.value(QLatin1String("plainLyrics")).toString() : synced;
+        if (altered)
+            text.prepend(kSpeedMark + QLatin1Char('\n'));
         QDir().mkpath(QFileInfo(cachePath(videoId)).path());
         for (const QString &path : {cachePath(videoId),
                                     m_localFile.isEmpty() ? QString()
@@ -218,18 +280,73 @@ void Lyrics::setResult(const QString &text, bool synced)
     if (synced) {
         parseLrc(text);
     } else {
-        for (const QString &l : text.split(QLatin1Char('\n')))
+        static const QRegularExpression meta(QStringLiteral(R"(^\[[a-z]+:.*\]$)"));
+        for (const QString &l : text.split(QLatin1Char('\n'))) {
+            if (meta.match(l.trimmed()).hasMatch())
+                continue; // служебные строки вроде [re:…]
             m_lines.append(QVariantMap{{QStringLiteral("time"), -1}, {QStringLiteral("text"), l.trimmed()}});
+        }
     }
     m_status = m_lines.isEmpty() ? QStringLiteral("notfound") : QStringLiteral("found");
     qInfo().noquote() << "lyrics:" << m_status << "строк:" << m_lines.size() << (synced ? "с таймингами" : "без таймингов");
     emit changed();
 }
 
+namespace {
+struct Word
+{
+    QString text;
+    double start = 0;
+    double end = -1; // −1 — конец неизвестен
+};
+
+// Слогов в слове = гласных (для русского точно, для английского — достаточно близко).
+int syllables(const QString &word)
+{
+    static const QString vowels = QStringLiteral("аеёиоуыэюяaeiouy");
+    int n = 0;
+    for (const QChar ch : word)
+        n += vowels.contains(ch.toLower());
+    return std::max(1, n);
+}
+
+// Способ А: у строки известны только начало и следующая строка — время делим
+// между словами пропорционально слогам. Конец строки — не позже следующей,
+// а если после неё долгая пауза (проигрыш), то по обычному темпу пения.
+QList<Word> wordsBySyllables(const QString &text, double start, double nextStart)
+{
+    static const QRegularExpression space(QStringLiteral(R"(\s+)"));
+    QList<Word> words;
+    const QStringList parts = text.split(space, Qt::SkipEmptyParts);
+    int total = 0;
+    for (const QString &p : parts)
+        total += syllables(p);
+    if (parts.isEmpty())
+        return words;
+    const double avail = std::max(0.3, nextStart - start);
+    const double end = start + std::min(avail * 0.92, std::max(1.0, total * 0.42));
+    double t = start;
+    for (const QString &p : parts) {
+        const double d = (end - start) * syllables(p) / total;
+        words.append({p, t, t + d});
+        t += d;
+    }
+    return words;
+}
+} // namespace
+
 void Lyrics::parseLrc(const QString &lrc)
 {
     static const QRegularExpression tag(QStringLiteral(R"(\[(\d+):(\d+(?:\.\d+)?)\])"));
-    QList<QPair<double, QString>> items;
+    // Способ Б: пословные метки (enhanced LRC): «<00:12.30>слово <00:12.80>слово».
+    static const QRegularExpression wordTag(QStringLiteral(R"(<(\d+):(\d+(?:\.\d+)?)>)"));
+    struct Item
+    {
+        double time;
+        QString text;
+        QList<Word> words; // из пословных меток, если они были
+    };
+    QList<Item> items;
     for (const QString &raw : lrc.split(QLatin1Char('\n'))) {
         QString line = raw;
         QList<double> times;
@@ -241,15 +358,60 @@ void Lyrics::parseLrc(const QString &lrc)
         if (times.isEmpty())
             continue;
         line.remove(tag);
-        line = line.trimmed();
-        for (double t : times)
-            items.append({t, line.isEmpty() ? QStringLiteral("♪") : line});
+
+        Item item{0, {}, {}};
+        // Пословные метки — абсолютное время, годятся только для строки с одним временем.
+        if (times.size() == 1 && line.contains(wordTag)) {
+            auto wit = wordTag.globalMatch(line);
+            double prevTime = -1;
+            qsizetype prevEnd = 0;
+            while (wit.hasNext()) {
+                const auto m = wit.next();
+                const double t = m.captured(1).toDouble() * 60 + m.captured(2).toDouble();
+                const QString chunk = line.mid(prevEnd, m.capturedStart() - prevEnd).trimmed();
+                if (prevTime >= 0 && !chunk.isEmpty())
+                    item.words.append({chunk, prevTime, t});
+                prevTime = t;
+                prevEnd = m.capturedEnd();
+            }
+            const QString tail = line.mid(prevEnd).trimmed();
+            // Хвост без закрывающей метки — конец слова неизвестен.
+            if (!tail.isEmpty() && prevTime >= 0)
+                item.words.append({tail, prevTime, -1});
+            line.remove(wordTag);
+        }
+        line = line.simplified();
+        item.text = line.isEmpty() ? QStringLiteral("♪") : line;
+        for (double t : times) {
+            item.time = t;
+            items.append(item);
+            item.words.clear(); // повторы припева — уже без пословных меток
+        }
     }
-    std::sort(items.begin(), items.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-    for (const auto &[t, text] : items) {
-        m_times.append(t);
-        m_lines.append(QVariantMap{{QStringLiteral("time"), t}, {QStringLiteral("text"), text}});
+    std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.time < b.time; });
+
+    int enhanced = 0;
+    for (int i = 0; i < items.size(); ++i) {
+        const Item &item = items[i];
+        const double next = i + 1 < items.size() ? items[i + 1].time : item.time + 5;
+        QList<Word> words = item.words;
+        if (!words.isEmpty()) {
+            ++enhanced;
+            if (words.last().end < 0)
+                words.last().end = std::min(next, words.last().start + 1.0);
+        } else if (item.text != QLatin1String("♪")) {
+            words = wordsBySyllables(item.text, item.time, next);
+        }
+        QVariantList wl;
+        for (const Word &w : words)
+            wl.append(QVariantMap{{QStringLiteral("t"), w.text}, {QStringLiteral("s"), w.start}, {QStringLiteral("e"), w.end}});
+        m_times.append(item.time);
+        m_lines.append(QVariantMap{{QStringLiteral("time"), item.time},
+                                   {QStringLiteral("text"), item.text},
+                                   {QStringLiteral("words"), wl}});
     }
+    if (enhanced)
+        qInfo().noquote() << "lyrics: пословные тайминги в" << enhanced << "строках";
 }
 
 int Lyrics::lineAt(double position) const

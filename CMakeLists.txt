@@ -8,6 +8,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.9 REQUIRED COMPONENTS Quick QuickControls2 Network Concurrent ShaderTools)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
+pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse-simple)
+pkg_check_modules(RUBBERBAND REQUIRED IMPORTED_TARGET rubberband)
 pkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb xcb-shape xcb-keysyms xkbcommon xkbcommon-x11)
 
 qt_standard_project_setup(REQUIRES 6.9)
@@ -27,6 +29,14 @@ qt_add_executable(musictrol
     src/core/Downloads.cpp
     src/core/Lyrics.h
     src/core/Lyrics.cpp
+    src/core/VoiceChanger.h
+    src/core/VoiceChanger.cpp
+    src/core/NetworkCache.h
+    src/core/NetworkCache.cpp
+    src/core/AudioSpectrum.h
+    src/core/AudioSpectrum.cpp
+    src/core/SpectrumRing.h
+    src/core/SpectrumRing.cpp
     src/player/MpvPlayer.h
     src/player/MpvPlayer.cpp
     src/youtube/YouTubeSearch.h
@@ -53,6 +63,8 @@ qt_add_qml_module(musictrol
         qml/MainWidget.qml
         qml/MiniWidget.qml
         qml/MusicPanel.qml
+        qml/KaraokeOrbit.qml
+        qml/components/FallingNote.qml
         qml/components/Icon.qml
         qml/components/IconButton.qml
         qml/components/GlassSlider.qml
@@ -80,6 +92,8 @@ target_link_libraries(musictrol PRIVATE
     Qt6::Network
     Qt6::Concurrent
     PkgConfig::MPV
+    PkgConfig::PULSE
+    PkgConfig::RUBBERBAND
     PkgConfig::XCB
 )
 
